@@ -113,3 +113,4 @@ button:disabled { opacity: .6; cursor: wait; }
   th { font-size: .8rem; }
 }
 #form-clave { margin-bottom: 16px; }
+.hueco { display: contents; }

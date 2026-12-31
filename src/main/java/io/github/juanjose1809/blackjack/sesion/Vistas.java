@@ -28,7 +28,7 @@ public final class Vistas {
 			Integer corteEstimado, int zapatosMedidos) {
 	}
 
-	public record CartaVista(String figura, Palo palo) {
+	public record CartaVista(String figura, Palo palo, int orden) {
 	}
 
 	public record TablaVista(Jugada jugada, String motivo) {
@@ -63,6 +63,11 @@ public final class Vistas {
 			List<CartaVista> otros, List<ManoVista> manos) {
 	}
 
-	public record MesaVista(SesionVista sesion, ZapatoVista zapato, RondaVista ronda) {
+	/** {@code calcularVentaja}: si aquí se puede pedir la ventaja de la próxima ronda. */
+	public record MesaVista(SesionVista sesion, ZapatoVista zapato, RondaVista ronda, boolean calcularVentaja) {
+	}
+
+	/** {@code error}: por qué no se pudo la última acción. Vacío si se hicieron todas. */
+	public record AccionesVista(MesaVista mesa, String error) {
 	}
 }

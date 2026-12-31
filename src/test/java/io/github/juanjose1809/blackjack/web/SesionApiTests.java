@@ -325,4 +325,24 @@ class SesionApiTests {
 		}
 		carta(null, "6").andExpect(status().isConflict());
 	}
+
+	@Test
+	void variasAccionesVanEnUnSoloEnvioYSeDetienenEnElPrimerError() throws Exception {
+		long mano = empezar("DEMO", "null");
+		String carta = "{\"tipo\":\"CARTA\",\"destino\":\"%s\",\"manoId\":%s,\"figura\":\"%s\"}";
+		String acciones = String.join(",", carta.formatted("CRUPIER", "null", "6"), carta.formatted("MANO", mano, "8"),
+				carta.formatted("MANO", mano, "3"), "{\"tipo\":\"DESHACER_CARTA\"}", carta.formatted("MANO", mano, "8"),
+				"{\"tipo\":\"JUGADA\",\"manoId\":%d,\"jugada\":\"PEDIR\"}".formatted(mano),
+				"{\"tipo\":\"DESHACER_JUGADA\",\"manoId\":%d}".formatted(mano),
+				"{\"tipo\":\"JUGADA\",\"manoId\":%d,\"jugada\":\"DIVIDIR\"}".formatted(mano));
+		enMesa("acciones", "{\"acciones\":[" + acciones + "]}").andExpect(status().isOk()).andExpect(jsonPath("$.error").isEmpty())
+				.andExpect(jsonPath("$.mesa.ronda.manos.length()").value(2)).andExpect(jsonPath("$.mesa.zapato.cartasVistas").value(3));
+
+		enMesa("acciones", "{\"acciones\":[" + carta.formatted("MANO", mano, "9") + "," + carta.formatted("MANO", mano, "2") + ","
+				+ carta.formatted("OTRO", "null", "5") + "]}").andExpect(status().isOk())
+				.andExpect(jsonPath("$.error").value("Registra primero la jugada (pedir o doblar)."));
+		olvidar();
+		mvc.perform(get("/api/" + mesa.substring(0, mesa.length() - 1)))
+				.andExpect(jsonPath("$.ronda.manos[0].cartas.length()").value(2)).andExpect(jsonPath("$.ronda.otros.length()").value(0));
+	}
 }

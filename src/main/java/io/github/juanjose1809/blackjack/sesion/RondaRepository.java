@@ -7,7 +7,5 @@ interface RondaRepository extends JpaRepository<Ronda, Long> {
 
 	Optional<Ronda> findTopByZapatoSesionOrderByIdDesc(Sesion sesion);
 
-	int countByZapato(Zapato zapato);
-
 	long countByZapatoSesion(Sesion sesion);
 }

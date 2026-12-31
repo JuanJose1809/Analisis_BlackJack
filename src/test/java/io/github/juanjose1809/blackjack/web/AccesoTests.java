@@ -65,7 +65,7 @@ class AccesoTests {
 			mvc.perform(get("/api/" + ruta)).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.mensaje").exists());
 			mvc.perform(get("/api/" + ruta).header("X-Clave", "otra-clave-cualquiera")).andExpect(status().isUnauthorized());
 		}
-		for (String ruta : new String[] { "terminar", "zapatos", "rondas", "rondas/terminar", "cartas", "manos/1/decisiones" }) {
+		for (String ruta : new String[] { "terminar", "zapatos", "rondas", "rondas/terminar", "acciones", "cartas", "manos/1/decisiones" }) {
 			mvc.perform(enviar("sesiones/" + real + "/" + ruta, "{}")).andExpect(status().isUnauthorized());
 		}
 		mvc.perform(enviar("sesiones", "{}")).andExpect(status().isUnauthorized());

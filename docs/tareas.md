@@ -136,3 +136,4 @@ Estado: hecho. El resultado de cada mano lo elige la persona y la app calcula lo
 - 31/12/2026: P2 cerrada. El seguro no se tiene en cuenta (decisión de JuanJo): no siempre aparece en la mesa.
 - 31/12/2026: se publica con las sesiones guardadas. La tabla, la demo y la apuesta quedan abiertas; lo demás pide clave.
 - 31/12/2026: el resultado de una ronda debe coincidir con las cartas ingresadas.
+- 31/12/2026: la mesa pinta cada toque al instante y lo guarda por detrás, juntando varias acciones en un envío. La próxima ronda propone los mismos jugadores y apuestas de la anterior.

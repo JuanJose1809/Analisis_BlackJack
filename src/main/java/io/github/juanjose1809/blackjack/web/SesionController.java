@@ -11,6 +11,7 @@ import io.github.juanjose1809.blackjack.sesion.ReglaIncumplidaException;
 import io.github.juanjose1809.blackjack.sesion.Resumen;
 import io.github.juanjose1809.blackjack.sesion.ResumenService;
 import io.github.juanjose1809.blackjack.sesion.SesionService;
+import io.github.juanjose1809.blackjack.sesion.Vistas.AccionesVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.CobrarVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.JugadorVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.MesaVista;
@@ -69,6 +70,13 @@ class SesionController {
 
 	record CartaNueva(@NotNull Destino destino, Long manoId,
 			@NotNull @Pattern(regexp = "A|[2-9]|10|J|Q|K", message = "Esa carta no existe.") String figura, Palo palo) {
+	}
+
+	record AccionNueva(@NotNull SesionService.Accion.Tipo tipo, Destino destino, Long manoId,
+			@Pattern(regexp = "A|[2-9]|10|J|Q|K", message = "Esa carta no existe.") String figura, Palo palo, Jugada jugada) {
+	}
+
+	record Acciones(@NotEmpty @Size(max = 50) List<@Valid AccionNueva> acciones) {
 	}
 
 	record DecisionNueva(@NotNull Jugada jugada) {
@@ -192,6 +200,14 @@ class SesionController {
 	@PostMapping("/sesiones/{id}/rondas/terminar")
 	MesaVista terminarRonda(@PathVariable long id, @Valid @RequestBody FinDeRonda fin) {
 		return servicio.terminarRonda(id, fin.desenlaces());
+	}
+
+	/** Lo usa la mesa: junta lo que se tocó mientras llegaba la respuesta anterior. */
+	@Publico(soloDemo = true)
+	@PostMapping("/sesiones/{id}/acciones")
+	AccionesVista hacer(@PathVariable long id, @Valid @RequestBody Acciones pedido) {
+		return servicio.hacer(id, pedido.acciones().stream()
+				.map(a -> new SesionService.Accion(a.tipo(), a.destino(), a.manoId(), a.figura(), a.palo(), a.jugada())).toList());
 	}
 
 	@Publico(soloDemo = true)

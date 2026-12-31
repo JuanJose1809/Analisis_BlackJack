@@ -5,6 +5,8 @@ import io.github.juanjose1809.blackjack.mesa.ReglasMesa;
 import io.github.juanjose1809.blackjack.mesa.TablaBasica;
 import io.github.juanjose1809.blackjack.motor.Calculador;
 import io.github.juanjose1809.blackjack.motor.Puntaje;
+import io.github.juanjose1809.blackjack.sesion.ManoRepository.Cuenta;
+import io.github.juanjose1809.blackjack.sesion.Vistas.AccionesVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.CalculoVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.CartaVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.CobrarVista;
@@ -21,11 +23,13 @@ import io.github.juanjose1809.blackjack.sesion.Vistas.VentajaVista;
 import io.github.juanjose1809.blackjack.sesion.Vistas.ZapatoVista;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.stream.Stream;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,10 +63,12 @@ public class SesionService {
 	private final ManoRepository manos;
 	private final DecisionRepository decisiones;
 	private final CartaRepository cartas;
+	private final boolean calcularVentaja;
 
 	SesionService(JugadorRepository jugadores, SesionRepository sesiones, ParticipanteRepository participantes,
 			ZapatoRepository zapatos, RondaRepository rondas, ManoRepository manos, DecisionRepository decisiones,
-			CartaRepository cartas) {
+			CartaRepository cartas, @Value("${app.calcular-ventaja}") boolean calcularVentaja) {
+		this.calcularVentaja = calcularVentaja;
 		this.jugadores = jugadores;
 		this.sesiones = sesiones;
 		this.participantes = participantes;
@@ -105,7 +111,7 @@ public class SesionService {
 			participantes.save(new Participante(sesion, jugador, nuevo.saldoInicial(), nuevo.limitePerdida()));
 		}
 		zapatos.save(new Zapato(sesion, 1, zapatoEmpezado));
-		return mesa(sesion);
+		return mesa(cargar(sesion));
 	}
 
 	public MesaVista crearDemo() {
@@ -123,44 +129,54 @@ public class SesionService {
 	/** Sin las demos: cualquiera las puede crear y taparían las sesiones propias. */
 	@Transactional(readOnly = true)
 	public List<SesionVista> listarSesiones() {
-		return sesiones.findByModoNotOrderByIdDesc(Modo.DEMO).stream().map(this::vista).toList();
+		List<Sesion> propias = sesiones.findByModoNotOrderByIdDesc(Modo.DEMO);
+		if (propias.isEmpty()) {
+			return List.of();
+		}
+		Map<Long, List<Participante>> deCada = participantes.deSesiones(propias).stream().collect(Collectors.groupingBy(p -> p.sesion.id));
+		Map<Long, Cuenta> cuentas = cuentas(propias);
+		return propias.stream().map(s -> vista(s, deCada.getOrDefault(s.id, List.of()), cuentas)).toList();
 	}
 
 	@Transactional(readOnly = true)
 	public MesaVista verMesa(long sesionId) {
-		return mesa(sesion(sesionId));
+		return mesa(cargar(sesion(sesionId)));
 	}
 
 	public MesaVista terminarSesion(long sesionId) {
-		Sesion sesion = sesionAbierta(sesionId);
-		exigirSinRondaAbierta(sesion);
-		sesion.terminadaEn = Instant.now();
-		return mesa(sesion);
+		Mesa mesa = cargarAbierta(sesionId);
+		exigirSinRondaAbierta(mesa);
+		mesa.sesion.terminadaEn = Instant.now();
+		return mesa(mesa);
 	}
 
 	// Zapato
 
 	public MesaVista cambiarZapato(long sesionId) {
-		Sesion sesion = sesionAbierta(sesionId);
-		exigirSinRondaAbierta(sesion);
-		Zapato actual = zapatoActual(sesion);
-		exigirCupoDemo(sesion, actual.numero, ZAPATOS_DEMO);
-		actual.cartasJugadas = cartas.findByZapatoOrderByOrden(actual).size();
-		zapatos.save(new Zapato(sesion, actual.numero + 1, false));
-		return mesa(sesion);
+		Mesa mesa = cargarAbierta(sesionId);
+		exigirSinRondaAbierta(mesa);
+		Zapato actual = mesa.zapato();
+		exigirCupoDemo(mesa.sesion, actual.numero, ZAPATOS_DEMO);
+		actual.cartasJugadas = mesa.vistas(actual).total();
+		mesa.zapatos.add(zapatos.save(new Zapato(mesa.sesion, actual.numero + 1, false)));
+		return mesa(mesa);
 	}
 
 	// Rondas
 
 	public MesaVista abrirRonda(long sesionId, Map<Long, BigDecimal> apuestas) {
-		Sesion sesion = sesionAbierta(sesionId);
-		exigirSinRondaAbierta(sesion);
-		exigirCupoDemo(sesion, rondas.countByZapatoSesion(sesion), RONDAS_DEMO);
-		List<Participante> deLaSesion = participantes.findBySesionOrderById(sesion);
-		exigir(deLaSesion.stream().map(p -> p.id).toList().containsAll(apuestas.keySet()), "Ese jugador no está en la sesión.");
-		Zapato zapato = zapatoActual(sesion);
-		Ronda ronda = rondas.save(new Ronda(zapato, rondas.countByZapato(zapato) + 1));
-		for (Participante p : deLaSesion) {
+		Mesa mesa = cargarAbierta(sesionId);
+		Sesion sesion = mesa.sesion;
+		exigirSinRondaAbierta(mesa);
+		exigirCupoDemo(sesion, sesion.modo == Modo.DEMO ? rondas.countByZapatoSesion(sesion) : 0, RONDAS_DEMO);
+		exigir(mesa.participantes.stream().map(p -> p.id).toList().containsAll(apuestas.keySet()), "Ese jugador no está en la sesión.");
+		Zapato zapato = mesa.zapato();
+		boolean primera = mesa.ronda == null || mesa.ronda.zapato != zapato;
+		mesa.ronda = rondas.save(new Ronda(zapato, primera ? 1 : mesa.ronda.numero + 1));
+		mesa.manos = new ArrayList<>();
+		mesa.cartas = new ArrayList<>();
+		mesa.decisiones = new ArrayList<>();
+		for (Participante p : mesa.participantes) {
 			if (!apuestas.containsKey(p.id)) {
 				continue;
 			}
@@ -172,62 +188,115 @@ public class SesionService {
 			else {
 				exigir(apuesta == null, p.jugador.apodo + " no aceptó registrar su dinero.");
 			}
-			manos.save(new Mano(ronda, p, null, apuesta));
+			mesa.manos.add(manos.save(new Mano(mesa.ronda, p, null, apuesta)));
 		}
-		return mesa(sesion);
+		return mesa(mesa);
+	}
+
+	/** Algo que se registra mientras se juega. Según el tipo, algunos campos van vacíos. */
+	public record Accion(Tipo tipo, Destino destino, Long manoId, String figura, Palo palo, Jugada jugada) {
+
+		public enum Tipo {
+			CARTA, DESHACER_CARTA, JUGADA, DESHACER_JUGADA
+		}
+	}
+
+	/**
+	 * Hace varias acciones en orden y responde una sola vez. Si una no se puede, se detiene ahí: las anteriores quedan
+	 * guardadas y {@code error} dice por qué.
+	 */
+	public AccionesVista hacer(long sesionId, List<Accion> acciones) {
+		Mesa mesa = cargarAbierta(sesionId);
+		String error = null;
+		try {
+			acciones.forEach(a -> hacer(mesa, a));
+		}
+		catch (ReglaIncumplidaException e) {
+			error = e.getMessage();
+		}
+		return new AccionesVista(mesa(mesa), error);
+	}
+
+	// Cada acción revisa todo antes de cambiar algo: si no se puede, la mesa queda como estaba.
+	private void hacer(Mesa mesa, Accion a) {
+		exigir(mesa.enCurso(), "No hay una ronda en curso.");
+		switch (a.tipo()) {
+			case CARTA -> agregarCarta(mesa, a.destino(), a.manoId(), a.figura(), a.palo());
+			case DESHACER_CARTA -> deshacerCarta(mesa);
+			case JUGADA -> decidir(mesa, mano(mesa, a.manoId()), a.jugada());
+			case DESHACER_JUGADA -> deshacerDecision(mesa, mano(mesa, a.manoId()));
+		}
+	}
+
+	private MesaVista hacerUna(long sesionId, Accion accion) {
+		Mesa mesa = cargarAbierta(sesionId);
+		hacer(mesa, accion);
+		return mesa(mesa);
 	}
 
 	public MesaVista agregarCarta(long sesionId, Destino destino, Long manoId, String figura, Palo palo) {
-		Sesion sesion = sesionAbierta(sesionId);
-		Ronda ronda = rondaAbierta(sesion);
-		Mano mano = null;
-		if (destino == Destino.MANO) {
-			exigir(manoId != null, "Elige a qué mano va la carta.");
-			mano = mano(manoId);
-			exigir(mano.ronda.id.equals(ronda.id), "Esa mano no es de esta ronda.");
-			int permitidas = 2 + pedidas(decisiones.findByManoOrderByOrden(mano));
-			exigir(cartas.findByManoOrderByOrden(mano).size() < permitidas, "Registra primero la jugada (pedir o doblar).");
-		}
-		exigirCupoDemo(sesion, cartas.countByZapatoSesion(sesion), CARTAS_DEMO);
-		List<Carta> delZapato = cartas.findByZapatoOrderByOrden(ronda.zapato);
-		int orden = delZapato.isEmpty() ? 1 : delZapato.getLast().orden + 1;
-		Carta nueva = new Carta(ronda, mano, orden, destino, figura, palo);
-		exigir(Analista.mazosMinimos(sesion.mazos, Stream.concat(delZapato.stream(), Stream.of(nueva)).toList()) <= MAZOS_MAXIMOS,
-				"Esa carta ya salió demasiadas veces. Si barajaron, termina la ronda y cambia de zapato.");
-		cartas.save(nueva);
-		return mesa(sesion);
+		return hacerUna(sesionId, new Accion(Accion.Tipo.CARTA, destino, manoId, figura, palo, null));
 	}
 
 	public MesaVista deshacerCarta(long sesionId) {
-		Sesion sesion = sesionAbierta(sesionId);
-		Ronda ronda = rondaAbierta(sesion);
-		List<Carta> delZapato = cartas.findByZapatoOrderByOrden(ronda.zapato);
-		exigir(!delZapato.isEmpty() && delZapato.getLast().ronda.id.equals(ronda.id), "No hay cartas para deshacer en esta ronda.");
-		Carta ultima = delZapato.getLast();
+		return hacerUna(sesionId, new Accion(Accion.Tipo.DESHACER_CARTA, null, null, null, null, null));
+	}
+
+	public MesaVista decidir(long sesionId, long manoId, Jugada jugada) {
+		return hacerUna(sesionId, new Accion(Accion.Tipo.JUGADA, null, manoId, null, null, jugada));
+	}
+
+	public MesaVista deshacerDecision(long sesionId, long manoId) {
+		return hacerUna(sesionId, new Accion(Accion.Tipo.DESHACER_JUGADA, null, manoId, null, null, null));
+	}
+
+	private void agregarCarta(Mesa mesa, Destino destino, Long manoId, String figura, Palo palo) {
+		exigir(destino != null && figura != null, "Falta la carta o para quién es.");
+		Mano mano = null;
+		if (destino == Destino.MANO) {
+			exigir(manoId != null, "Elige a qué mano va la carta.");
+			mano = mano(mesa, manoId);
+			int permitidas = 2 + pedidas(mesa.decisionesDe(mano));
+			exigir(mesa.cartasDe(mano).size() < permitidas, "Registra primero la jugada (pedir o doblar).");
+		}
+		exigirCupoDemo(mesa.sesion, mesa.cartasEnTotal(), CARTAS_DEMO);
+		CartasVistas vistas = mesa.vistas(mesa.zapato());
+		vistas.sumar(figura, palo, 1);
+		if (vistas.mazosMinimos(mesa.sesion.mazos) > MAZOS_MAXIMOS) {
+			vistas.sumar(figura, palo, -1);
+			throw new ReglaIncumplidaException("Esa carta ya salió demasiadas veces. Si barajaron, termina la ronda y cambia de zapato.");
+		}
+		// Solo se borra la última carta, así que el total siempre coincide con el orden de la última.
+		mesa.cartas.add(cartas.save(new Carta(mesa.ronda, mano, vistas.total(), destino, figura, palo)));
+	}
+
+	private void deshacerCarta(Mesa mesa) {
+		exigir(!mesa.cartas.isEmpty(), "No hay cartas para deshacer en esta ronda.");
+		Carta ultima = mesa.cartas.getLast();
 		if (ultima.mano != null) {
-			int quedan = cartas.findByManoOrderByOrden(ultima.mano).size() - 1;
-			List<Decision> hechas = decisiones.findByManoOrderByOrden(ultima.mano);
-			exigir(!esDividida(ultima.mano) || quedan >= 1, "Deshaz primero la división.");
+			int quedan = mesa.cartasDe(ultima.mano).size() - 1;
+			List<Decision> hechas = mesa.decisionesDe(ultima.mano);
+			exigir(!mesa.esDividida(ultima.mano) || quedan >= 1, "Deshaz primero la división.");
 			// Una jugada se decidió viendo las cartas anteriores: no se quitan mientras siga registrada.
 			long posteriores = hechas.stream().filter(d -> d.jugada != Jugada.DIVIDIR).count();
 			exigir(posteriores == 0 || quedan >= 1 + pedidas(hechas) + (hechas.getLast().jugada == Jugada.PLANTARSE ? 1 : 0),
 					"Deshaz primero la última jugada de esa mano.");
 		}
-		if (ultima.destino == Destino.CRUPIER && delCrupier(delZapato, ronda).size() == 1) {
-			// Las jugadas se evaluaron contra esa carta.
-			exigir(manos.findByRondaOrderById(ronda).stream().allMatch(m -> decisiones.findByManoOrderByOrden(m).isEmpty()),
-					"Deshaz primero las jugadas: se decidieron viendo esa carta del crupier.");
+		if (ultima.destino == Destino.CRUPIER && mesa.delCrupier().size() == 1) {
+			exigir(mesa.decisiones.isEmpty(), "Deshaz primero las jugadas: se decidieron viendo esa carta del crupier.");
 		}
+		mesa.cartas.removeLast();
+		mesa.vistas(mesa.zapato()).sumar(ultima.figura, ultima.palo, -1);
 		cartas.delete(ultima);
-		return mesa(sesion);
+		// Se borra ya: la próxima carta usa el mismo orden y la base no admite repetidos.
+		cartas.flush();
 	}
 
-	public MesaVista decidir(long sesionId, long manoId, Jugada jugada) {
-		Sesion sesion = sesionAbierta(sesionId);
-		Mano mano = manoDeRondaAbierta(sesion, manoId);
-		List<Decision> hechas = decisiones.findByManoOrderByOrden(mano);
-		List<Carta> suyas = cartas.findByManoOrderByOrden(mano);
-		boolean dividida = esDividida(mano);
+	private void decidir(Mesa mesa, Mano mano, Jugada jugada) {
+		exigir(jugada != null, "Falta la jugada.");
+		List<Decision> hechas = mesa.decisionesDe(mano);
+		List<Carta> suyas = mesa.cartasDe(mano);
+		boolean dividida = mesa.esDividida(mano);
 
 		exigir(suyas.size() == 2 + pedidas(hechas), "Ingresa primero las cartas de esa mano.");
 		exigir(hechas.stream().noneMatch(d -> d.jugada == Jugada.PLANTARSE || d.jugada == Jugada.DOBLAR), "Esa mano ya terminó.");
@@ -247,38 +316,56 @@ public class SesionService {
 			case PLANTARSE -> {
 			}
 		}
-		exigir(delCrupier(cartas.findByZapatoOrderByOrden(mano.ronda.zapato), mano.ronda).size() < 2,
-				"El crupier ya destapó sus cartas. Deshazlas para registrar una jugada.");
-		Map<Jugada, Double> opciones = opciones(mano, suyas).orElseThrow(
+		exigir(mesa.delCrupier().size() < 2, "El crupier ya destapó sus cartas. Deshazlas para registrar una jugada.");
+		Map<Jugada, Double> opciones = opciones(mesa, mano).orElseThrow(
 				() -> new ReglaIncumplidaException("Esa mano ya está decidida: no hay nada que elegir."));
 		exigir(opciones.containsKey(jugada), "Esa jugada no se puede con estas cartas.");
 		Decision decision = new Decision(mano, hechas.size() + 1, jugada);
 		decision.jugadaOptima = Analista.mejor(opciones);
 		decision.veJugada = opciones.get(jugada);
 		decision.veOptimo = opciones.get(decision.jugadaOptima);
-		decisiones.save(decision);
+		mesa.decisiones.add(decisiones.save(decision));
 		if (jugada == Jugada.DIVIDIR) {
-			suyas.get(1).mano = manos.save(new Mano(mano.ronda, mano.participante, mano, mano.apuesta));
+			Mano otra = manos.save(new Mano(mano.ronda, mano.participante, mano, mano.apuesta));
+			mesa.manos.add(otra);
+			suyas.get(1).mano = otra;
 		}
-		return mesa(sesion);
+	}
+
+	private void deshacerDecision(Mesa mesa, Mano mano) {
+		List<Decision> hechas = mesa.decisionesDe(mano);
+		exigir(!hechas.isEmpty(), "Esa mano no tiene jugadas para deshacer.");
+		Decision ultima = hechas.getLast();
+		int suyas = mesa.cartasDe(mano).size();
+		if (ultima.jugada == Jugada.DIVIDIR) {
+			Mano otra = mesa.hermana(mano);
+			List<Carta> deLaOtra = mesa.cartasDe(otra);
+			exigir(suyas == 1 && deLaOtra.size() == 1, "Deshaz primero las cartas que salieron después de dividir.");
+			deLaOtra.getFirst().mano = mano;
+			cartas.flush();
+			mesa.manos.remove(otra);
+			manos.delete(otra);
+		}
+		else if (ultima.jugada != Jugada.PLANTARSE) {
+			exigir(suyas < 2 + pedidas(hechas), "Deshaz primero la carta que salió después de esa jugada.");
+		}
+		mesa.decisiones.remove(ultima);
+		decisiones.delete(ultima);
+		// Igual que con las cartas: la próxima jugada de esta mano usa el mismo orden.
+		decisiones.flush();
 	}
 
 	/** VE de cada opción con las cartas que se ven ahora. Vacío si es blackjack o si ya se pasó. */
-	private Optional<Map<Jugada, Double>> opciones(Mano mano, List<Carta> suyas) {
-		List<Carta> vistas = cartas.findByZapatoOrderByOrden(mano.ronda.zapato);
-		List<Carta> delCrupier = delCrupier(vistas, mano.ronda);
+	private Optional<Map<Jugada, Double>> opciones(Mesa mesa, Mano mano) {
+		List<Carta> delCrupier = mesa.delCrupier();
 		exigir(!delCrupier.isEmpty(), "Ingresa primero la carta visible del crupier.");
-		Carta crupier = delCrupier.getFirst();
-		boolean dividida = esDividida(mano);
+		List<Carta> suyas = mesa.cartasDe(mano);
+		boolean dividida = mesa.esDividida(mano);
 		Puntaje puntaje = puntaje(suyas);
 		if (puntaje.sePaso() || (puntaje.total() == 21 && suyas.size() == 2 && !dividida)) {
 			return Optional.empty();
 		}
-		return Optional.of(Analista.analizar(mano.ronda.zapato.sesion.mazos, vistas, suyas, crupier, dividida));
-	}
-
-	private static List<Carta> delCrupier(List<Carta> delZapato, Ronda ronda) {
-		return delZapato.stream().filter(c -> c.ronda.id.equals(ronda.id) && c.destino == Destino.CRUPIER).toList();
+		return Optional.of(Analista.analizar(mesa.sesion.mazos, mesa.vistas(mesa.zapato()), suyas, delCrupier.getFirst(), dividida));
 	}
 
 	/** El resultado que se deduce de las cartas. Vacío si todavía faltan cartas del crupier para saberlo. */
@@ -307,21 +394,21 @@ public class SesionService {
 		return Puntaje.de(cartas.stream().mapToInt(Analista::valor).toArray());
 	}
 
-	private boolean tieneDecisionPendiente(List<Decision> hechas, List<Carta> suyas) {
+	private static boolean tieneDecisionPendiente(List<Decision> hechas, List<Carta> suyas) {
 		return suyas.size() == 2 + pedidas(hechas)
 				&& hechas.stream().noneMatch(d -> d.jugada == Jugada.PLANTARSE || d.jugada == Jugada.DOBLAR);
 	}
 
 	@Transactional(readOnly = true)
 	public CobrarVista evaluarCobrar(long sesionId, long manoId, BigDecimal ofrecido) {
-		Sesion sesion = sesionAbierta(sesionId);
-		exigir(sesion.modo != Modo.REAL, "Con dinero real no se calcula mientras se juega.");
-		Mano mano = manoDeRondaAbierta(sesion, manoId);
+		Mesa mesa = cargarAbierta(sesionId);
+		exigir(mesa.sesion.modo != Modo.REAL, "Con dinero real no se calcula mientras se juega.");
+		exigir(mesa.enCurso(), "No hay una ronda en curso.");
+		Mano mano = mano(mesa, manoId);
 		exigir(mano.apuesta != null, "Esa mano no tiene apuesta registrada.");
 		exigir(ofrecido.signum() >= 0, "El valor ofrecido no puede ser negativo.");
-		List<Carta> suyas = cartas.findByManoOrderByOrden(mano);
-		exigir(tieneDecisionPendiente(decisiones.findByManoOrderByOrden(mano), suyas), "Esa mano no tiene una decisión pendiente.");
-		Map<Jugada, Double> opciones = opciones(mano, suyas)
+		exigir(tieneDecisionPendiente(mesa.decisionesDe(mano), mesa.cartasDe(mano)), "Esa mano no tiene una decisión pendiente.");
+		Map<Jugada, Double> opciones = opciones(mesa, mano)
 				.orElseThrow(() -> new ReglaIncumplidaException("Esa mano ya está decidida: no hay nada que elegir."));
 		double cobrar = Calculador.cobrar(ofrecido.doubleValue(), mano.apuesta.doubleValue());
 		double mejor = opciones.get(Analista.mejor(opciones));
@@ -331,60 +418,37 @@ public class SesionService {
 	/** Recorre todas las manos posibles: tarda un par de segundos. */
 	@Transactional(readOnly = true)
 	public VentajaVista ventaja(long sesionId) {
-		Sesion sesion = sesionAbierta(sesionId);
-		exigir(sesion.modo != Modo.REAL, "Con dinero real no se calcula antes de apostar.");
-		exigirSinRondaAbierta(sesion);
-		Zapato actual = zapatoActual(sesion);
-		return new VentajaVista(100 * Analista.ventaja(sesion.mazos, cartas.findByZapatoOrderByOrden(actual)), actual.incompleto);
-	}
-
-	public MesaVista deshacerDecision(long sesionId, long manoId) {
-		Sesion sesion = sesionAbierta(sesionId);
-		Mano mano = manoDeRondaAbierta(sesion, manoId);
-		List<Decision> hechas = decisiones.findByManoOrderByOrden(mano);
-		exigir(!hechas.isEmpty(), "Esa mano no tiene jugadas para deshacer.");
-		Decision ultima = hechas.getLast();
-		int suyas = cartas.findByManoOrderByOrden(mano).size();
-		if (ultima.jugada == Jugada.DIVIDIR) {
-			Mano otra = manos.findByDivididaDe(mano).orElseThrow();
-			List<Carta> deLaOtra = cartas.findByManoOrderByOrden(otra);
-			exigir(suyas == 1 && deLaOtra.size() == 1, "Deshaz primero las cartas que salieron después de dividir.");
-			deLaOtra.getFirst().mano = mano;
-			cartas.flush();
-			manos.delete(otra);
-		}
-		else if (ultima.jugada != Jugada.PLANTARSE) {
-			exigir(suyas < 2 + pedidas(hechas), "Deshaz primero la carta que salió después de esa jugada.");
-		}
-		decisiones.delete(ultima);
-		return mesa(sesion);
+		Mesa mesa = cargarAbierta(sesionId);
+		exigir(mesa.sesion.modo != Modo.REAL, "Con dinero real no se calcula antes de apostar.");
+		exigirSinRondaAbierta(mesa);
+		Zapato actual = mesa.zapato();
+		return new VentajaVista(100 * Analista.ventaja(mesa.sesion.mazos, mesa.vistas(actual)), actual.incompleto);
 	}
 
 	public MesaVista terminarRonda(long sesionId, Map<Long, Desenlace> desenlaces) {
-		Sesion sesion = sesionAbierta(sesionId);
-		Ronda ronda = rondaAbierta(sesion);
-		List<Mano> deLaRonda = manos.findByRondaOrderById(ronda);
-		List<Carta> delCrupier = delCrupier(cartas.findByZapatoOrderByOrden(ronda.zapato), ronda);
-		for (Mano mano : deLaRonda) {
+		Mesa mesa = cargarAbierta(sesionId);
+		exigir(mesa.enCurso(), "No hay una ronda en curso.");
+		List<Carta> delCrupier = mesa.delCrupier();
+		for (Mano mano : mesa.manos) {
 			Desenlace desenlace = desenlaces.get(mano.id);
 			exigir(desenlace != null, "Falta el resultado de una mano.");
-			List<Decision> hechas = decisiones.findByManoOrderByOrden(mano);
-			List<Carta> suyas = cartas.findByManoOrderByOrden(mano);
-			exigir(suyas.size() == 2 + pedidas(hechas), "Faltan cartas en una mano.");
+			List<Carta> suyas = mesa.cartasDe(mano);
+			boolean dividida = mesa.esDividida(mano);
+			exigir(suyas.size() == 2 + pedidas(mesa.decisionesDe(mano)), "Faltan cartas en una mano.");
+			boolean blackjack = suyas.size() == 2 && puntaje(suyas).total() == 21;
 			if (desenlace == Desenlace.BLACKJACK) {
-				exigir(!esDividida(mano), "Un 21 después de dividir no cuenta como blackjack.");
-				exigir(suyas.size() == 2 && suyas.stream().map(c -> TablaBasica.valor(c.figura)).toList()
-						.containsAll(List.of("A", "10")), "El blackjack es un as y una carta de valor 10.");
+				exigir(!dividida, "Un 21 después de dividir no cuenta como blackjack.");
+				exigir(blackjack, "El blackjack es un as y una carta de valor 10.");
 			}
-			if (suyas.size() == 2 && !esDividida(mano) && puntaje(suyas).total() == 21) {
+			if (blackjack && !dividida) {
 				exigir(desenlace == Desenlace.BLACKJACK || desenlace == Desenlace.EMPATA,
 						"Un as y un 10 de entrada es blackjack: gana con blackjack o empata.");
 			}
-			Desenlace deducido = segunCartas(suyas, esDividida(mano), delCrupier);
+			Desenlace deducido = segunCartas(suyas, dividida, delCrupier);
 			exigir(deducido == null || deducido == desenlace,
 					"El resultado de " + mano.participante.jugador.apodo + " no coincide con las cartas. Revisa las cartas o el resultado.");
 			if (mano.apuesta != null) {
-				BigDecimal total = apostado(mano, hechas.stream().anyMatch(d -> d.jugada == Jugada.DOBLAR));
+				BigDecimal total = mesa.doblo(mano) ? mano.apuesta.multiply(DOS) : mano.apuesta;
 				mano.resultado = switch (desenlace) {
 					case GANA -> total;
 					case PIERDE -> total.negate();
@@ -393,8 +457,8 @@ public class SesionService {
 				};
 			}
 		}
-		ronda.terminadaEn = Instant.now();
-		return mesa(sesion);
+		mesa.ronda.terminadaEn = Instant.now();
+		return mesa(mesa);
 	}
 
 	// Vistas
@@ -403,20 +467,23 @@ public class SesionService {
 		return new JugadorVista(jugador.id, jugador.apodo, jugador.aceptaDinero);
 	}
 
-	private SesionVista vista(Sesion sesion) {
-		return new SesionVista(sesion.id, sesion.modo, sesion.apuestaMinima, sesion.iniciadaEn, sesion.terminadaEn,
-				participantes.findBySesionOrderById(sesion).stream().map(this::vista).toList());
+	private Map<Long, Cuenta> cuentas(List<Sesion> deSesiones) {
+		return manos.cuentas(deSesiones).stream().collect(Collectors.toMap(Cuenta::getParticipante, c -> c));
 	}
 
-	private ParticipanteVista vista(Participante p) {
-		List<Mano> jugadas = manos.findByParticipanteAndRondaTerminadaEnIsNotNullOrderById(p);
+	private static SesionVista vista(Sesion sesion, List<Participante> participantes, Map<Long, Cuenta> cuentas) {
+		return new SesionVista(sesion.id, sesion.modo, sesion.apuestaMinima, sesion.iniciadaEn, sesion.terminadaEn,
+				participantes.stream().map(p -> vista(p, cuentas.get(p.id))).toList());
+	}
+
+	private static ParticipanteVista vista(Participante p, Cuenta cuenta) {
+		int jugadas = cuenta == null ? 0 : cuenta.getManos();
 		if (!p.jugador.aceptaDinero) {
-			return new ParticipanteVista(p.id, p.jugador.apodo, false, jugadas.size(), null, null, null, null, null, null);
+			return new ParticipanteVista(p.id, p.jugador.apodo, false, jugadas, null, null, null, null, null, null);
 		}
-		List<Long> dobladas = decisiones.findByManoInAndJugada(jugadas, Jugada.DOBLAR).stream().map(d -> d.mano.id).toList();
-		BigDecimal apostado = jugadas.stream().map(m -> apostado(m, dobladas.contains(m.id))).reduce(BigDecimal.ZERO, BigDecimal::add);
-		BigDecimal neto = jugadas.stream().map(m -> m.resultado).reduce(BigDecimal.ZERO, BigDecimal::add);
-		return new ParticipanteVista(p.id, p.jugador.apodo, true, jugadas.size(), p.saldoInicial, p.saldoInicial.add(neto),
+		BigDecimal apostado = cuenta == null ? BigDecimal.ZERO : cuenta.getApostado();
+		BigDecimal neto = cuenta == null ? BigDecimal.ZERO : cuenta.getNeto();
+		return new ParticipanteVista(p.id, p.jugador.apodo, true, jugadas, p.saldoInicial, p.saldoInicial.add(neto),
 				apostado, neto, p.limitePerdida, avisoLimite(neto, p.limitePerdida));
 	}
 
@@ -431,45 +498,37 @@ public class SesionService {
 		return perdida.compareTo(limite.multiply(new BigDecimal("0.8"))) >= 0 ? 80 : null;
 	}
 
-	private MesaVista mesa(Sesion sesion) {
-		cartas.flush();
-		return new MesaVista(vista(sesion), vistaZapato(sesion),
-				rondas.findTopByZapatoSesionOrderByIdDesc(sesion).map(r -> vista(sesion, r)).orElse(null));
+	private MesaVista mesa(Mesa mesa) {
+		SesionVista sesion = vista(mesa.sesion, mesa.participantes, cuentas(List.of(mesa.sesion)));
+		return new MesaVista(sesion, vistaZapato(mesa), mesa.ronda == null ? null : vistaRonda(mesa), calcularVentaja && mesa.sesion.modo != Modo.REAL);
 	}
 
-	private ZapatoVista vistaZapato(Sesion sesion) {
-		List<Zapato> todos = zapatos.findBySesionOrderByNumero(sesion);
-		Zapato actual = todos.getLast();
-		List<Integer> medidos = todos.stream().filter(z -> !z.incompleto).map(z -> z.cartasJugadas).filter(Objects::nonNull).toList();
+	private static ZapatoVista vistaZapato(Mesa mesa) {
+		Zapato actual = mesa.zapato();
+		List<Integer> medidos = mesa.zapatos.stream().filter(z -> !z.incompleto).map(z -> z.cartasJugadas).filter(Objects::nonNull).toList();
 		Integer corte = medidos.size() < 2 ? null
 				: (int) Math.round(medidos.stream().mapToInt(Integer::intValue).average().orElseThrow());
-		int minimo = sesion.mazos;
-		for (Zapato zapato : todos) {
-			minimo = Analista.mazosMinimos(minimo, cartas.findByZapatoOrderByOrden(zapato));
+		int minimo = mesa.sesion.mazos;
+		for (Zapato zapato : mesa.zapatos) {
+			minimo = mesa.vistas(zapato).mazosMinimos(minimo);
 		}
-		return new ZapatoVista(actual.numero, actual.incompleto, cartas.findByZapatoOrderByOrden(actual).size(), sesion.mazos,
-				minimo, corte, medidos.size());
+		return new ZapatoVista(actual.numero, actual.incompleto, mesa.vistas(actual).total(), mesa.sesion.mazos, minimo, corte,
+				medidos.size());
 	}
 
-	private RondaVista vista(Sesion sesion, Ronda ronda) {
-		boolean terminada = ronda.terminadaEn != null;
-		boolean oculto = sesion.modo == Modo.REAL && !terminada;
-		List<Carta> todas = cartas.findByZapatoOrderByOrden(ronda.zapato).stream().filter(c -> c.ronda.id.equals(ronda.id)).toList();
-		List<CartaVista> crupier = deDestino(todas, Destino.CRUPIER);
-		List<ManoVista> vistas = manos.findByRondaOrderById(ronda).stream()
-				.map(m -> new ManoVista(m.id, m.participante.id, m.participante.jugador.apodo, esDividida(m), m.apuesta, m.resultado,
-						todas.stream().filter(c -> c.mano != null && c.mano.id.equals(m.id)).map(SesionService::vista).toList(),
-						decisiones.findByManoOrderByOrden(m).stream().map(d -> vista(d, oculto)).toList(),
-						oculto || crupier.isEmpty() ? null : tabla(m, todas, crupier.getFirst().figura()),
-						oculto || terminada || crupier.size() != 1 ? null : calculo(m),
-						terminada ? null : deducido(m, todas, ronda)))
+	private RondaVista vistaRonda(Mesa mesa) {
+		boolean terminada = !mesa.enCurso();
+		boolean oculto = mesa.sesion.modo == Modo.REAL && !terminada;
+		List<Carta> crupier = mesa.delCrupier();
+		List<ManoVista> vistas = mesa.manos.stream()
+				.map(m -> new ManoVista(m.id, m.participante.id, m.participante.jugador.apodo, mesa.esDividida(m), m.apuesta, m.resultado,
+						vista(mesa.cartasDe(m)), mesa.decisionesDe(m).stream().map(d -> vista(d, oculto)).toList(),
+						oculto || crupier.isEmpty() ? null : tabla(mesa, m, crupier.getFirst().figura),
+						oculto || terminada || crupier.size() != 1 ? null : calculo(mesa, m),
+						terminada || mesa.cartasDe(m).size() < 2 ? null : segunCartas(mesa.cartasDe(m), mesa.esDividida(m), crupier)))
 				.toList();
-		return new RondaVista(ronda.numero, terminada, oculto, crupier, deDestino(todas, Destino.OTRO), vistas);
-	}
-
-	private Desenlace deducido(Mano mano, List<Carta> todas, Ronda ronda) {
-		List<Carta> suyas = todas.stream().filter(c -> c.mano != null && c.mano.id.equals(mano.id)).toList();
-		return suyas.size() < 2 ? null : segunCartas(suyas, esDividida(mano), delCrupier(todas, ronda));
+		return new RondaVista(mesa.ronda.numero, terminada, oculto, vista(crupier),
+				vista(mesa.cartas.stream().filter(c -> c.destino == Destino.OTRO).toList()), vistas);
 	}
 
 	private static DecisionVista vista(Decision d, boolean oculto) {
@@ -477,92 +536,72 @@ public class SesionService {
 				: new DecisionVista(d.jugada, d.jugadaOptima, d.veJugada, d.veOptimo, d.costo());
 	}
 
-	private CalculoVista calculo(Mano mano) {
-		List<Carta> suyas = cartas.findByManoOrderByOrden(mano);
-		if (!tieneDecisionPendiente(decisiones.findByManoOrderByOrden(mano), suyas)) {
+	private CalculoVista calculo(Mesa mesa, Mano mano) {
+		if (!tieneDecisionPendiente(mesa.decisionesDe(mano), mesa.cartasDe(mano))) {
 			return null;
 		}
-		return opciones(mano, suyas).map(opciones -> new CalculoVista(Analista.mejor(opciones), opciones.entrySet().stream()
+		return opciones(mesa, mano).map(opciones -> new CalculoVista(Analista.mejor(opciones), opciones.entrySet().stream()
 				.sorted(Map.Entry.<Jugada, Double>comparingByValue().reversed())
 				.map(e -> new OpcionVista(e.getKey(), e.getValue())).toList())).orElse(null);
 	}
 
 	/** Jugada de la tabla para la primera decisión de la mano. */
-	private TablaVista tabla(Mano mano, List<Carta> todas, String crupier) {
+	private static TablaVista tabla(Mesa mesa, Mano mano, String crupier) {
 		if (mano.divididaDe != null) {
 			return null;
 		}
-		Long otra = manos.findByDivididaDe(mano).map(m -> m.id).orElse(null);
-		List<Carta> suyas = todas.stream().filter(c -> c.mano != null && c.mano.id.equals(mano.id)).toList();
-		String segunda = null;
-		if (otra != null) {
-			segunda = todas.stream().filter(c -> c.mano != null && c.mano.id.equals(otra)).findFirst().orElseThrow().figura;
+		Mano hermana = mesa.hermana(mano);
+		List<Carta> suyas = mesa.cartasDe(mano);
+		if (hermana == null && suyas.size() < 2) {
+			return null;
 		}
-		else if (suyas.size() >= 2) {
-			segunda = suyas.get(1).figura;
-		}
-		return segunda == null ? null
-				: TablaBasica.buscar(suyas.getFirst().figura, segunda, crupier).map(c -> new TablaVista(c.jugada(), c.motivo())).orElse(null);
+		String segunda = hermana != null ? mesa.cartasDe(hermana).getFirst().figura : suyas.get(1).figura;
+		return TablaBasica.buscar(suyas.getFirst().figura, segunda, crupier).map(c -> new TablaVista(c.jugada(), c.motivo())).orElse(null);
 	}
 
-	private static List<CartaVista> deDestino(List<Carta> todas, Destino destino) {
-		return todas.stream().filter(c -> c.destino == destino).map(SesionService::vista).toList();
-	}
-
-	private static CartaVista vista(Carta carta) {
-		return new CartaVista(carta.figura, carta.palo);
+	private static List<CartaVista> vista(List<Carta> cartas) {
+		return cartas.stream().map(c -> new CartaVista(c.figura, c.palo, c.orden)).toList();
 	}
 
 	// Apoyo
 
-	private static BigDecimal apostado(Mano mano, boolean doblada) {
-		return doblada ? mano.apuesta.multiply(DOS) : mano.apuesta;
-	}
-
 	private static int pedidas(List<Decision> hechas) {
 		return (int) hechas.stream().filter(d -> d.jugada == Jugada.PEDIR || d.jugada == Jugada.DOBLAR).count();
-	}
-
-	private boolean esDividida(Mano mano) {
-		return mano.divididaDe != null || manos.findByDivididaDe(mano).isPresent();
 	}
 
 	private Sesion sesion(long id) {
 		return sesiones.findById(id).orElseThrow(() -> new ReglaIncumplidaException("Esa sesión no existe."));
 	}
 
-	private Sesion sesionAbierta(long id) {
+	private Mesa cargarAbierta(long id) {
 		Sesion sesion = sesion(id);
 		exigir(sesion.terminadaEn == null, "Esa sesión ya terminó.");
-		return sesion;
+		return cargar(sesion);
+	}
+
+	private Mesa cargar(Sesion sesion) {
+		Mesa mesa = new Mesa(sesion, participantes.findBySesionOrderById(sesion), new ArrayList<>(zapatos.findBySesionOrderByNumero(sesion)));
+		cartas.contar(sesion).forEach(c -> mesa.contar(c.getZapato(), c.getFigura(), c.getPalo(), (int) c.getVeces()));
+		mesa.ronda = rondas.findTopByZapatoSesionOrderByIdDesc(sesion).orElse(null);
+		if (mesa.ronda != null) {
+			mesa.manos = new ArrayList<>(manos.findByRondaOrderById(mesa.ronda));
+			mesa.cartas = new ArrayList<>(cartas.findByRondaOrderByOrden(mesa.ronda));
+			mesa.decisiones = mesa.manos.isEmpty() ? new ArrayList<>() : new ArrayList<>(decisiones.findByManoInOrderByOrden(mesa.manos));
+		}
+		return mesa;
 	}
 
 	private static void exigirCupoDemo(Sesion sesion, long usados, int maximo) {
 		exigir(sesion.modo != Modo.DEMO || usados < maximo, "Esta demo llegó a su límite. Abre otra desde el menú Demo.");
 	}
 
-	private Zapato zapatoActual(Sesion sesion) {
-		return zapatos.findBySesionOrderByNumero(sesion).getLast();
+	private static void exigirSinRondaAbierta(Mesa mesa) {
+		exigir(!mesa.enCurso(), "Termina primero la ronda en curso.");
 	}
 
-	private Ronda rondaAbierta(Sesion sesion) {
-		return rondas.findTopByZapatoSesionOrderByIdDesc(sesion).filter(r -> r.terminadaEn == null)
-				.orElseThrow(() -> new ReglaIncumplidaException("No hay una ronda en curso."));
-	}
-
-	private void exigirSinRondaAbierta(Sesion sesion) {
-		exigir(rondas.findTopByZapatoSesionOrderByIdDesc(sesion).filter(r -> r.terminadaEn == null).isEmpty(),
-				"Termina primero la ronda en curso.");
-	}
-
-	private Mano mano(long id) {
-		return manos.findById(id).orElseThrow(() -> new ReglaIncumplidaException("Esa mano no existe."));
-	}
-
-	private Mano manoDeRondaAbierta(Sesion sesion, long manoId) {
-		Mano mano = mano(manoId);
-		exigir(mano.ronda.id.equals(rondaAbierta(sesion).id), "Esa mano no es de la ronda en curso.");
-		return mano;
+	private static Mano mano(Mesa mesa, Long id) {
+		return mesa.manos.stream().filter(m -> m.id.equals(id)).findFirst()
+				.orElseThrow(() -> new ReglaIncumplidaException("Esa mano no es de la ronda en curso."));
 	}
 
 	private static void exigir(boolean condicion, String mensaje) {
