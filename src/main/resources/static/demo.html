@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Demo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <nav aria-label="Menú">
+    <a class="marca" href="index.html">Analizador de blackjack</a>
+    <a href="index.html">Inicio</a>
+    <a href="mesa.html">Mesa</a>
+    <a href="sesiones.html">Sesiones y dinero</a>
+    <a href="apuesta.html">Apuesta</a>
+    <a href="demo.html">Demo</a>
+  </nav>
+  <main>
+    <header>
+      <h1>Demo</h1>
+      <p>Conoce la app sin dinero real y sin crear jugadores.</p>
+    </header>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="dos">
+      <section class="panel">
+        <h2>Partida de ejemplo</h2>
+        <p>12 rondas ya jugadas, con algunos errores a propósito. Mira la gráfica, el costo de cada error y la suerte.</p>
+        <button id="ejemplo">Ver la partida</button>
+      </section>
+      <section class="panel">
+        <h2>Mesa de práctica</h2>
+        <p>Ingresa tus propias cartas con $200.000 ficticios. El análisis se ve mientras juegas.</p>
+        <button id="abrir">Abrir mesa de práctica</button>
+      </section>
+    </div>
+  </main>
+  <script src="demo.js" type="module"></script>
+</body>
+</html>

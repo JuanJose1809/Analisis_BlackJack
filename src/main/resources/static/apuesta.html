@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tamaño de apuesta</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <nav aria-label="Menú">
+    <a class="marca" href="index.html">Analizador de blackjack</a>
+    <a href="index.html">Inicio</a>
+    <a href="mesa.html">Mesa</a>
+    <a href="sesiones.html">Sesiones y dinero</a>
+    <a href="apuesta.html">Apuesta</a>
+    <a href="demo.html">Demo</a>
+  </nav>
+  <main>
+    <header>
+      <h1>Tamaño de apuesta</h1>
+      <p>Kelly calcula qué parte del saldo apostar cuando hay ventaja. No crea ventaja donde no la hay.</p>
+    </header>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="dos">
+      <form id="form" class="panel">
+        <label>Tu ventaja, en % <input name="ventaja" type="number" step="any" min="-100" max="100" value="-0.715" required></label>
+        <p class="suave">Lo normal en esta mesa es -0.715%: la casa gana. Solo cambia si el conteo te favorece.</p>
+        <label>Saldo <input name="saldo" type="number" min="0" step="any" value="200000" required></label>
+        <label>Apuesta mínima de la mesa <input name="minima" type="number" min="1" step="any" value="10000" required></label>
+        <button>Calcular</button>
+      </form>
+      <section id="respuesta" class="panel" aria-live="polite" hidden></section>
+    </div>
+  </main>
+  <script src="apuesta.js" type="module"></script>
+</body>
+</html>

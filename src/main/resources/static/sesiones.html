@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sesiones y dinero</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <nav aria-label="Menú">
+    <a class="marca" href="index.html">Analizador de blackjack</a>
+    <a href="index.html">Inicio</a>
+    <a href="mesa.html">Mesa</a>
+    <a href="sesiones.html">Sesiones y dinero</a>
+    <a href="apuesta.html">Apuesta</a>
+    <a href="demo.html">Demo</a>
+  </nav>
+  <main>
+    <header>
+      <h1>Sesiones y dinero</h1>
+      <p>Crea los jugadores una sola vez y abre una sesión cada vez que mires una mesa.</p>
+    </header>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="dos">
+      <form id="form-jugador" class="panel">
+        <h2>Nuevo jugador</h2>
+        <label>Apodo <input name="apodo" maxlength="40" required autocomplete="off"></label>
+        <label class="opcion"><input type="checkbox" name="aceptaDinero"> Acepta que se registre su dinero</label>
+        <button>Guardar jugador</button>
+      </form>
+      <form id="form-sesion" class="panel">
+        <h2>Nueva sesión</h2>
+        <label>Modo
+          <select name="modo">
+            <option value="OBSERVACION">Observación: los montos son simulados</option>
+            <option value="REAL">Dinero real: el análisis sale al terminar la ronda</option>
+          </select>
+        </label>
+        <label>Apuesta mínima <input name="apuestaMinima" type="number" min="1" step="any" value="10000" required></label>
+        <label class="opcion"><input type="checkbox" name="zapatoEmpezado"> El zapato ya estaba empezado</label>
+        <fieldset>
+          <legend>Jugadores</legend>
+          <div id="elegir"></div>
+        </fieldset>
+        <button>Abrir mesa</button>
+      </form>
+    </div>
+    <h2 class="seccion">Sesiones registradas</h2>
+    <div id="sesiones"></div>
+  </main>
+  <script src="sesiones.js" type="module"></script>
+</body>
+</html>

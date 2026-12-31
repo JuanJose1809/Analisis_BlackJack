@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analizador de blackjack</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+  <nav aria-label="Menú">
+    <a class="marca" href="index.html">Analizador de blackjack</a>
+    <a href="index.html">Inicio</a>
+    <a href="mesa.html">Mesa</a>
+    <a href="sesiones.html">Sesiones y dinero</a>
+    <a href="apuesta.html">Apuesta</a>
+    <a href="demo.html">Demo</a>
+  </nav>
+  <main>
+    <header>
+      <h1>¿Jugaste lo que más convenía?</h1>
+      <p>Registra manos de blackjack y compáralas con la mejor jugada.</p>
+    </header>
+
+    <ul class="menu">
+      <li><a href="#tabla-basica"><strong>Tabla básica</strong><span>Qué hacer con cada mano y por qué.</span></a></li>
+      <li><a href="mesa.html"><strong>Mesa</strong><span>Ingresa las cartas de cada ronda y mira el análisis.</span></a></li>
+      <li><a href="sesiones.html"><strong>Sesiones y dinero</strong><span>Jugadores, saldos, gráficas y límite de pérdida.</span></a></li>
+      <li><a href="apuesta.html"><strong>Tamaño de apuesta</strong><span>Cuánto apostar según tu ventaja y tu saldo.</span></a></li>
+      <li><a href="demo.html"><strong>Demo</strong><span>Una partida de ejemplo y una mesa de práctica.</span></a></li>
+    </ul>
+
+    <h2 class="seccion" id="tabla-basica">Tabla básica</h2>
+    <p class="suave">Busca tu mano en la fila y la carta visible del crupier en la columna. Toca la casilla para ver por qué.</p>
+
+    <ul class="leyenda" aria-label="Significado de las letras">
+      <li><span class="ficha PEDIR">P</span> Pedir otra carta</li>
+      <li><span class="ficha PLANTARSE">Q</span> Quedarse: no pedir más</li>
+      <li><span class="ficha DOBLAR">D</span> Doblar la apuesta y recibir una sola carta</li>
+      <li><span class="ficha DIVIDIR">S</span> Dividir la pareja en dos manos</li>
+    </ul>
+
+    <div class="contenido">
+      <table id="tabla">
+        <caption>Carta visible del crupier</caption>
+        <thead></thead>
+      </table>
+      <aside>
+        <section id="detalle" class="panel" aria-live="polite">
+          <h3 id="detalle-titulo">Elige una casilla</h3>
+          <p id="detalle-motivo">Aquí aparece la explicación.</p>
+        </section>
+        <details class="panel" open>
+          <summary>Reglas de esta mesa</summary>
+          <p id="mesa"></p>
+          <ul id="reglas"></ul>
+          <p>La tabla solo vale para estas reglas.</p>
+        </details>
+      </aside>
+    </div>
+  </main>
+  <script src="tabla.js" type="module"></script>
+</body>
+</html>

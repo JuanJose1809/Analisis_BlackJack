@@ -1,0 +1,21 @@
+# Base de datos solo para desarrollo local. Al publicar se usa Neon.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: blackjack
+      POSTGRES_USER: blackjack
+      POSTGRES_PASSWORD: blackjack
+    ports:
+      # Puerto 5433 en tu equipo, para no chocar con un PostgreSQL ya instalado en el 5432.
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - datos-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blackjack -d blackjack"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  datos-db:
